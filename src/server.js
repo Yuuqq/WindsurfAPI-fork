@@ -75,11 +75,12 @@ function extractToken(req) {
   return xApiKey;
 }
 
-function json(res, status, body) {
+function json(res, status, body, req = null) {
   const data = JSON.stringify(body);
+  const origin = (req && req.headers.origin) ? req.headers.origin : '*';
   res.writeHead(status, {
     'Content-Type': 'application/json',
-    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Origin': origin,
     'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization',
   });
@@ -90,7 +91,7 @@ async function route(req, res) {
   const { method } = req;
   const path = req.url.split('?')[0];
 
-  if (method === 'OPTIONS') return json(res, 204, '');
+  if (method === 'OPTIONS') return json(res, 204, '', req);
   if (path === '/health') {
     const counts = getAccountCount();
     const body = {
@@ -115,7 +116,7 @@ async function route(req, res) {
         body.lsPool = getLsStatus();
       } catch {}
     }
-    return json(res, 200, body);
+    return json(res, 200, body, req);
   }
 
   // ─── Dashboard ─────────────────────────────────────────
@@ -143,7 +144,7 @@ async function route(req, res) {
       });
       return res.end(html);
     } catch {
-      return json(res, 500, { error: 'Dashboard not found' });
+      return json(res, 500, { error: 'Dashboard not found' }, req);
     }
   }
 
@@ -162,45 +163,45 @@ async function route(req, res) {
       const localeFile = path.slice('/dashboard/i18n/'.length);
       // Security: only allow .json files with alphanumeric/hyphen names
       if (!localeFile.match(/^[a-zA-Z0-9\-]+\.json$/)) {
-        return json(res, 400, { error: 'Invalid locale file' });
+        return json(res, 400, { error: 'Invalid locale file' }, req);
       }
       const filePath = join(__dirname, 'dashboard', 'i18n', localeFile);
       const content = readFileSync(filePath);
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
       return res.end(content);
     } catch {
-      return json(res, 404, { error: 'Locale file not found' });
+      return json(res, 404, { error: 'Locale file not found' }, req);
     }
   }
 
   // ─── API endpoints (require API key) ────────────────────
 
   if (!validateApiKey(extractToken(req))) {
-    return json(res, 401, { error: { message: 'Invalid API key', type: 'auth_error' } });
+    return json(res, 401, { error: { message: 'Invalid API key', type: 'auth_error' } }, req);
   }
 
   // ─── Auth management (admin — gated by API key above) ──
   // Returns full apiKey strings for copy-to-clipboard. Must stay behind auth.
 
   if (path === '/auth/status') {
-    return json(res, 200, { authenticated: isAuthenticated(), ...getAccountCount() });
+    return json(res, 200, { authenticated: isAuthenticated(), ...getAccountCount() }, req);
   }
 
   if (path === '/auth/accounts' && method === 'GET') {
-    return json(res, 200, { accounts: getAccountList() });
+    return json(res, 200, { accounts: getAccountList() }, req);
   }
 
   // DELETE /auth/accounts/:id
   if (path.startsWith('/auth/accounts/') && method === 'DELETE') {
     const id = path.split('/')[3];
     const ok = removeAccount(id);
-    return json(res, ok ? 200 : 404, { success: ok });
+    return json(res, ok ? 200 : 404, { success: ok }, req);
   }
 
   if (path === '/auth/login' && method === 'POST') {
     let body;
     try { body = JSON.parse(await readBody(req)); } catch {
-      return json(res, 400, { error: 'Invalid JSON' });
+      return json(res, 400, { error: 'Invalid JSON' }, req);
     }
 
     try {
@@ -225,7 +226,7 @@ async function route(req, res) {
             results.push({ email: acct.email, error: err.message });
           }
         }
-        return json(res, 200, { results, ...getAccountCount() });
+        return json(res, 200, { results, ...getAccountCount() }, req);
       }
 
       // Single account
@@ -237,7 +238,7 @@ async function route(req, res) {
       } else if (body.email && body.password) {
         account = await addAccountByEmail(body.email, body.password);
       } else {
-        return json(res, 400, { error: 'Provide api_key, token, or email+password' });
+        return json(res, 400, { error: 'Provide api_key, token, or email+password' }, req);
       }
 
       return json(res, 200, {
@@ -247,12 +248,12 @@ async function route(req, res) {
       });
     } catch (err) {
       log.error('Login failed:', err.message);
-      return json(res, 401, { error: err.message });
+      return json(res, 401, { error: err.message }, req);
     }
   }
 
   if (path === '/v1/models' && method === 'GET') {
-    return json(res, 200, handleModels());
+    return json(res, 200, handleModels(), req);
   }
 
   if (path === '/v1/chat/completions' && method === 'POST') {
@@ -264,13 +265,13 @@ async function route(req, res) {
 
     let body;
     try { body = JSON.parse(await readBody(req)); } catch {
-      return json(res, 400, { error: { message: 'Invalid JSON', type: 'invalid_request' } });
+      return json(res, 400, { error: { message: 'Invalid JSON', type: 'invalid_request' } }, req);
     }
     if (!Array.isArray(body.messages)) {
-      return json(res, 400, { error: { message: 'messages must be an array', type: 'invalid_request' } });
+      return json(res, 400, { error: { message: 'messages must be an array', type: 'invalid_request' } }, req);
     }
     if (body.messages.length === 0) {
-      return json(res, 400, { error: { message: 'messages must contain at least 1 item', type: 'invalid_request' } });
+      return json(res, 400, { error: { message: 'messages must contain at least 1 item', type: 'invalid_request' } }, req);
     }
 
     const reqStartedAt = Date.now();
@@ -296,7 +297,7 @@ async function route(req, res) {
       if (result.headers) {
         for (const [k, v] of Object.entries(result.headers)) res.setHeader(k, v);
       }
-      json(res, result.status, result.body);
+      json(res, result.status, result.body, req);
     }
     return;
   }
@@ -310,10 +311,10 @@ async function route(req, res) {
 
     let body;
     try { body = JSON.parse(await readBody(req)); } catch {
-      return json(res, 400, { error: { message: 'Invalid JSON', type: 'invalid_request' } });
+      return json(res, 400, { error: { message: 'Invalid JSON', type: 'invalid_request' } }, req);
     }
     if (body.input == null) {
-      return json(res, 400, { error: { message: 'input is required', type: 'invalid_request' } });
+      return json(res, 400, { error: { message: 'input is required', type: 'invalid_request' } }, req);
     }
 
     const reqStartedAt = Date.now();
@@ -334,7 +335,7 @@ async function route(req, res) {
       if (result.headers) {
         for (const [k, v] of Object.entries(result.headers)) res.setHeader(k, v);
       }
-      json(res, result.status, result.body);
+      json(res, result.status, result.body, req);
     }
     return;
   }
@@ -342,14 +343,14 @@ async function route(req, res) {
   // Anthropic Messages API — Claude Code compatibility
   if (path === '/v1/messages' && method === 'POST') {
     if (!isAuthenticated()) {
-      return json(res, 503, { type: 'error', error: { type: 'api_error', message: 'No active accounts' } });
+      return json(res, 503, { type: 'error', error: { type: 'api_error', message: 'No active accounts' } }, req);
     }
     let body;
     try { body = JSON.parse(await readBody(req)); } catch {
-      return json(res, 400, { type: 'error', error: { type: 'invalid_request_error', message: 'Invalid JSON' } });
+      return json(res, 400, { type: 'error', error: { type: 'invalid_request_error', message: 'Invalid JSON' } }, req);
     }
     if (!Array.isArray(body.messages) || body.messages.length === 0) {
-      return json(res, 400, { type: 'error', error: { type: 'invalid_request_error', message: 'messages must be a non-empty array' } });
+      return json(res, 400, { type: 'error', error: { type: 'invalid_request_error', message: 'messages must be a non-empty array' } }, req);
     }
     const result = await handleMessages(body, { callerKey: callerKeyFromRequest(req, extractToken(req)) });
     const anthropicHeaders = {
@@ -361,12 +362,12 @@ async function route(req, res) {
       await result.handler(res);
     } else {
       for (const [k, v] of Object.entries(anthropicHeaders)) res.setHeader(k, v);
-      json(res, result.status, result.body);
+      json(res, result.status, result.body, req);
     }
     return;
   }
 
-  json(res, 404, { error: { message: `${method} ${path} not found`, type: 'not_found' } });
+  json(res, 404, { error: { message: `${method} ${path} not found`, type: 'not_found' } }, req);
 }
 
 export function startServer() {
@@ -379,7 +380,7 @@ export function startServer() {
       await route(req, res);
     } catch (err) {
       log.error('Handler error:', err);
-      if (!res.headersSent) json(res, 500, { error: { message: 'Internal error', type: 'server_error' } });
+      if (!res.headersSent) json(res, 500, { error: { message: 'Internal error', type: 'server_error' } }, req);
     }
   });
 

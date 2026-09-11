@@ -771,6 +771,10 @@ export function isAuthenticated() {
   return accounts.some(a => a.status === 'active');
 }
 
+export function getAccountById(id) {
+  return accounts.find(a => a.id === id);
+}
+
 export function getAccountList() {
   const now = Date.now();
   return accounts.map(a => {

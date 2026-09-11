@@ -5,7 +5,7 @@
 
 import { config, log } from '../config.js';
 import {
-  getAccountList, getAccountCount, addAccountByKey, addAccountByToken,
+  getAccountList, getAccountById, getAccountCount, addAccountByKey, addAccountByToken,
   removeAccount, setAccountStatus, resetAccountErrors, updateAccountLabel,
   isAuthenticated, probeAccount, ensureLsForAccount,
   refreshCredits, refreshAllCredits,
@@ -60,15 +60,8 @@ function json(res, status, body) {
 }
 
 function checkAuth(req) {
-  // Header is preferred (set by fetch). EventSource can't set custom headers,
-  // so /logs/stream etc. also accept ?pwd=... as fallback.
-  let pw = req.headers['x-dashboard-password'] || '';
-  if (!pw) {
-    try {
-      const qs = new URL(req.url, 'http://x').searchParams;
-      pw = qs.get('pwd') || '';
-    } catch {}
-  }
+  // Use header exclusively to avoid query parameter logging leaks
+  const pw = req.headers['x-dashboard-password'] || '';
   if (config.dashboardPassword) return pw === config.dashboardPassword;
   if (config.apiKey) return pw === config.apiKey;
   return true;
@@ -195,6 +188,7 @@ export async function handleDashboardApi(method, subpath, body, req, res) {
 
   // ─── Self-update: pull latest code + restart PM2 ──────
   if (subpath === '/self-update/check' && method === 'GET') {
+    if (!config.dashboardPassword && !config.apiKey) return json(res, 401, { error: 'Auth required for self-update' });
     try {
       const info = await gitStatus();
       return json(res, 200, { ok: true, ...info });
@@ -203,6 +197,7 @@ export async function handleDashboardApi(method, subpath, body, req, res) {
     }
   }
   if (subpath === '/self-update' && method === 'POST') {
+    if (!config.dashboardPassword && !config.apiKey) return json(res, 401, { error: 'Auth required for self-update' });
     try {
       const before = await gitStatus();
       // Guard: working tree must be clean (ignoring untracked files like
@@ -271,7 +266,11 @@ export async function handleDashboardApi(method, subpath, body, req, res) {
 
   // ─── Accounts ─────────────────────────────────────────
   if (subpath === '/accounts' && method === 'GET') {
-    return json(res, 200, { accounts: getAccountList() });
+    const accounts = getAccountList().map(a => {
+      const { apiKey, ...rest } = a;
+      return rest;
+    });
+    return json(res, 200, { accounts });
   }
 
   if (subpath === '/accounts' && method === 'POST') {
@@ -672,8 +671,7 @@ export async function handleDashboardApi(method, subpath, body, req, res) {
   // POST /accounts/:id/refresh-token — manually refresh Firebase token
   const tokenRefresh = subpath.match(/^\/accounts\/([^/]+)\/refresh-token$/);
   if (tokenRefresh && method === 'POST') {
-    const list = getAccountList();
-    const acct = list.find(a => a.id === tokenRefresh[1]);
+    const acct = getAccountById(tokenRefresh[1]);
     if (!acct) return json(res, 404, { error: 'Account not found' });
     if (!acct.refreshToken) return json(res, 400, { error: 'Account has no refresh token' });
     try {
